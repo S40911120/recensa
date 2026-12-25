@@ -244,9 +244,10 @@ picture from the transcripts already on your disk:
 
 ## Non-goals
 
-- **Not an editor.** It never rewrites transcript content. Transcript changes are
-  limited to explicitly uploading a new file or using the guarded session delete
-  described in [Security and your data](#security-and-your-data).
+- **Not an editor.** It never rewrites transcript content. The only write path to your
+  Claude Code transcripts is the explicit, guarded session delete described in
+  [Security and your data](#security-and-your-data). Uploads are stored separately, in
+  Recensa's own data directory.
 - **Not a cloud service.** No accounts, no telemetry, no external network calls.
 - **Not a Claude Code replacement.** It reads the transcripts Claude Code already
   writes to disk.
@@ -392,7 +393,7 @@ Advanced overrides (for running from source or remote self-hosting):
 | `PUID` / `PGID` | *(auto)* | Linux only: the uid/gid the container runs as. Auto-detected from the mounted directory's owner; set explicitly only to override that (e.g. `PUID=0` under an unusual rootless setup). |
 | `RECENSA_ALLOWED_HOSTS` | *(none)* | Extra comma-separated hostnames added to the Host/Origin allowlist. Needed behind a reverse proxy or a custom hosts-file name (see [Security](#security-and-your-data)). |
 | `RECENSA_WATCH_MODE` | *(auto)* | Watch strategy: `events` (native fs events) or `tick` (polling). Auto-selects `tick` inside Docker (where bind-mount fs events are unreliable) or when `RECENSA_PROJECTS_DIR` is set. |
-| `RECENSA_MAX_UPLOAD_BYTES` | `268435456` | Maximum size of a browser-uploaded `.jsonl` transcript (256 MiB). |
+| `RECENSA_MAX_UPLOAD_BYTES` | `268435456` | Maximum size in bytes of a browser-uploaded `.jsonl` transcript (default 256 MiB). Must be a positive integer; the server refuses to start otherwise. |
 
 ## Security and your data
 
@@ -420,11 +421,15 @@ Your transcripts:
 
 - **Reading never writes.** The indexer, parser, and reconstruction paths only read your
   JSONL.
-- **Explicit transcript writes are limited.** Uploading a `.jsonl` file stores it under
-  the `uploads` project and indexes it. `DELETE /api/session/:id` physically removes
-  an uploaded or source session's JSONL file and its subagents directory from disk.
-  This is irreversible. Deletes are guarded: pinned sessions, sessions that belong to
-  a fork/resume chain, and individual subagents are all refused.
+- **One write path to your Claude Code transcripts exists: deleting a session.**
+  `DELETE /api/session/:id` physically removes the session's JSONL file and its subagents
+  directory from disk. This is irreversible. It is guarded: pinned sessions, sessions
+  that belong to a fork/resume chain, and individual subagents are all refused. Nothing
+  else writes to the projects directory.
+- **Uploads stay out of your Claude Code directory.** A `.jsonl` file you upload is sent
+  only to your own Recensa server, which stores a copy in `uploads/` inside its data
+  directory (next to `viewer.db`) and lists it under the `uploads` project. Deleting an
+  uploaded session removes that copy.
 - **Your curation is safe.** Pins, tags, notes, and titles live in a separate `flags.db`
   that index rebuilds never touch. The `viewer.db` index is a disposable cache.
 
@@ -450,9 +455,9 @@ docker image rm s40911120/recensa       # optional: drop the pulled image
 
 `down` leaves the `recensa-data` volume in place, so a later rebuild keeps your
 curation. **`docker compose down -v` also deletes that volume — which destroys
-`flags.db` permanently.** The `viewer.db` index in the same volume is a disposable
-cache that rebuilds from your JSONL, so losing it only costs the next reindex. Your
-transcripts under `~/.claude` are never touched by uninstalling.
+`flags.db` and any uploaded transcripts permanently.** The `viewer.db` index in the
+same volume is a disposable cache that rebuilds from your JSONL, so losing it only costs
+the next reindex. Your transcripts under `~/.claude` are never touched by uninstalling.
 
 ## Contributing
 

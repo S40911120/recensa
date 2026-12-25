@@ -5,7 +5,9 @@
 // - idempotent re-read: on truncation/full re-read, clear the session's FTS and counts first so nothing is double-counted
 const fs = require('node:fs');
 const path = require('node:path');
-const { FTS_TEXT_MAX, PROJECTS_DIR, TITLE_MAX } = require('../config');
+const {
+  FTS_TEXT_MAX, PROJECTS_DIR, TITLE_MAX, UPLOADS_DIR, UPLOADS_PROJECT, isUploadedFile,
+} = require('../config');
 const { open } = require('../storage/db');
 const { forIndex } = require('../parsing/parse');
 const log = require('../log').scope('indexer');
@@ -79,15 +81,17 @@ function listJsonlTargets() {
     throw err;
   }
   for (const proj of projects) collectProjectTargets(proj.name, path.join(PROJECTS_DIR, proj.name), targets);
+  collectProjectTargets(UPLOADS_PROJECT, UPLOADS_DIR, targets);
   return targets;
 }
 
 /** Derive a target directly from an absolute path (for watch events, avoiding a full-directory scan) */
 function deriveTarget(filePath) {
-  const rel = path.relative(PROJECTS_DIR, filePath);
-  if (rel.startsWith('..') || !rel.endsWith('.jsonl')) return null;
+  const projectsRoot = isUploadedFile(filePath) ? path.dirname(UPLOADS_DIR) : PROJECTS_DIR;
+  const rel = path.relative(projectsRoot, filePath);
+  if (rel.startsWith('..') || path.isAbsolute(rel) || !rel.endsWith('.jsonl')) return null;
   const parts = rel.split(path.sep);
-  if (parts.length === 2) return mainTarget(parts[0], path.join(PROJECTS_DIR, parts[0]), parts[1]);
+  if (parts.length === 2) return mainTarget(parts[0], path.join(projectsRoot, parts[0]), parts[1]);
   if (parts.length === 4 && parts[2] === 'subagents') {
     return subagentTarget(parts[0], path.dirname(filePath), parts[1], parts[3]);
   }

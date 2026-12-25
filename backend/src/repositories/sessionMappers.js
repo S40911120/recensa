@@ -2,6 +2,7 @@
 // API DTO layer: a DB row is not the HTTP contract. Fields are selected explicitly: the internal `file` column
 // (the absolute on-disk jsonl path) is withheld, while `cwd` (also an absolute path) is deliberately included in
 // toSessionDto below because the UI displays it — safe here as this is a single-user, own-data viewer.
+const { isUploadedFile } = require('../config');
 
 /** model_names / effort_names JSON -> string[]; a bad value/null returns [] (historical rows are null before backfill) */
 function parseNames(raw) {
@@ -19,6 +20,7 @@ function toSessionDto(row) {
     id: row.id,
     kind: row.kind,
     project: row.project,
+    is_uploaded: isUploadedFile(row.file),
     cwd: row.cwd,
     parent_session: row.parent_session,
     agent_name: row.agent_name,

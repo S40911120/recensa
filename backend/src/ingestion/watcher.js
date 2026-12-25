@@ -5,7 +5,7 @@
 //   2. Discovery (DISCOVER_MS): readdir comparison for added/deleted files (no per-file stat) -> cheap and frequent.
 //   3. Full-scan safety net (FULL_SAFETY_MS, runs rarely + a time gate prevents continuous stacking): a full stat-scan to catch content growth in non-hot background sessions + reconciliation.
 const fs = require('node:fs');
-const { PROJECTS_DIR, WATCH_STABILITY_MS } = require('../config');
+const { PROJECTS_DIR, UPLOADS_DIR, WATCH_STABILITY_MS } = require('../config');
 const indexService = require('../services/indexService');
 const log = require('../log').scope('watch');
 
@@ -22,7 +22,7 @@ const FULL_SAFETY_MS = Number(process.env.RECENSA_FULL_SCAN_MS || 300_000); // f
 
 function startTick() {
   log.info(`tick mode (Docker bind-mount) — hot=${HOT_MS}ms discover=${DISCOVER_MS}ms full-safety=${FULL_SAFETY_MS}ms`);
-  log.info(`watching ${PROJECTS_DIR}`);
+  log.info(`watching ${PROJECTS_DIR} and ${UPLOADS_DIR}`);
   // 1. Hot: single-file incremental scan of active files (getActiveFiles empty -> no-op, near-zero cost when idle)
   const hotTimer = setInterval(() => {
     const active = indexService.getActiveFiles();
@@ -42,7 +42,8 @@ function startTick() {
 
 function startEvents() {
   const chokidar = require('chokidar');
-  const watcher = chokidar.watch(PROJECTS_DIR, {
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  const watcher = chokidar.watch([PROJECTS_DIR, UPLOADS_DIR], {
     ignoreInitial: true,
     ignored: (p, stats) => Boolean(stats?.isFile() && !p.endsWith('.jsonl')),
     awaitWriteFinish: { stabilityThreshold: WATCH_STABILITY_MS, pollInterval: 200 },
@@ -53,7 +54,7 @@ function startEvents() {
   watcher.on('change', onFileEvent);
   watcher.on('unlink', (filePath) => indexService.removePath(filePath));
   watcher.on('error', (err) => log.error(`watcher error: ${err.message}`));
-  log.info(`events mode (native fs-events) — watching ${PROJECTS_DIR}`);
+  log.info(`events mode (native fs-events) — watching ${PROJECTS_DIR} and ${UPLOADS_DIR}`);
   return { close: () => watcher.close(), mode: 'events' };
 }
 

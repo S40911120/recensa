@@ -571,8 +571,8 @@ export function InfoPanel({ detail, onOpenSubagent, onOpenSession, onFlagsChange
             )}
           </dd>
         </dl>
-        {/* Continue this conversation: copy the resume command and paste it back into a terminal (main session with a cwd only; a subagent's composite id can't be resumed) */}
-        {detail.kind === 'main' && detail.cwd && (
+        {/* Continue this conversation: copy the resume command and paste it back into a terminal (main session with a cwd only; the id of a subagent or an upload can't be resumed) */}
+        {detail.kind === 'main' && !detail.is_uploaded && detail.cwd && (
           <ResumeButton cwd={detail.cwd} id={detail.id} />
         )}
       </section>

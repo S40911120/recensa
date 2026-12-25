@@ -212,5 +212,5 @@ export async function waitForSession(id: string, timeoutMs = 90_000): Promise<vo
     }
     await new Promise<void>((resolve) => setTimeout(resolve, 500));
   }
-  throw new Error('文件已上传，但索引仍在进行，请稍后刷新会话列表');
+  throw new Error('The file was uploaded but is still being indexed; refresh the session list in a moment');
 }

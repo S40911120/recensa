@@ -13,6 +13,9 @@ a public release cadence is set.
   overview (with any other levels used when `/effort` was switched mid-session).
   Transcripts written before Claude Code recorded the field, and models without an
   effort setting, show `—`.
+- **Transcript upload**: `.jsonl` files uploaded from the browser are stored in
+  `uploads/` inside the data directory, and incomplete or interrupted uploads are
+  rejected and cleaned up.
 
 ### Upgrade notes
 - `viewer.db` gains `effort` / `effort_names` columns; the first start after

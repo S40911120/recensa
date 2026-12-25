@@ -81,6 +81,15 @@ test('the projects root itself is not an allowed target (resolved === PROJECTS_D
   assert.throws(() => resolveSubagentDir(mainFile, '..'), /projects root/i);
 });
 
+test('the uploads directory is an allowed root, but nothing else in the data dir is', () => {
+  const uploads = path.join(tmpData, 'uploads');
+  assert.equal(resolveSubagentDir(path.join(uploads, 'up-1.jsonl'), 'up-1'), path.join(uploads, 'up-1'));
+  assert.throws(() => resolveSubagentDir(path.join(tmpData, 'uploads.jsonl'), 'uploads'), /projects root/i);
+  assert.throws(() => resolveSubagentDir(path.join(tmpData, 'reconstruct.jsonl'), 'reconstruct'), /projects root/i);
+  assert.throws(() => resolveSubagentDir(path.join(uploads, 'x.jsonl'), '..'), /projects root/i);
+  assert.throws(() => resolveSubagentDir(path.join(tmpData, 'uploads-evil', 'x.jsonl'), 'x'), /projects root/i);
+});
+
 // deleteSession is the only irreversible write in an otherwise read-only tool, so its three refusal guards are a headline
 // README promise. Drive them end-to-end against a hermetic DB. insertSession seeds a row directly (writes normally live in
 // the indexer); only id/kind/project/file/forked_from are needed (the rest of the columns default).

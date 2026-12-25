@@ -2,7 +2,7 @@
 // Reconstructed view: the full pre-compaction conversation merged along the fork chain (delegates to the intel adapter's reconstruct + a local cache)
 const fs = require('node:fs');
 const path = require('node:path');
-const { DATA_DIR } = require('../config');
+const { DATA_DIR, isUploadedFile } = require('../config');
 const { reconstruct } = require('../adapters/intel');
 
 const CACHE_DIR = path.join(DATA_DIR, 'reconstruct');
@@ -40,6 +40,8 @@ async function ensureReconstructed(sessionRow, { force = false } = {}) {
   if (sessionRow.kind !== 'main') {
     throw new ReconstructError(400, 'Reconstructed view is only available for main sessions');
   }
+  // The engine only finds files under PROJECTS_DIR; an upload already holds its full history in one file
+  if (isUploadedFile(sessionRow.file)) return sessionRow.file;
   fs.mkdirSync(CACHE_DIR, { recursive: true });
   const out = cachePathFor(sessionRow.id);
   if (!force && fs.existsSync(out)) {

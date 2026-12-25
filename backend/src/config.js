@@ -14,6 +14,22 @@ function resolveProjectsDirStrict() {
   return dir;
 }
 
+const DEFAULT_MAX_UPLOAD_BYTES = 256 * 1024 * 1024;
+
+function resolveMaxUploadBytes() {
+  const raw = process.env.RECENSA_MAX_UPLOAD_BYTES;
+  if (!raw) return DEFAULT_MAX_UPLOAD_BYTES;
+  const bytes = Number(raw);
+  if (!Number.isSafeInteger(bytes) || bytes <= 0) {
+    throw new Error(`RECENSA_MAX_UPLOAD_BYTES must be a positive integer number of bytes, got "${raw}"`);
+  }
+  return bytes;
+}
+
+const DATA_DIR = process.env.RECENSA_DATA_DIR || path.join(__dirname, '..', 'data');
+const UPLOADS_PROJECT = 'uploads';
+const UPLOADS_DIR = path.resolve(DATA_DIR, UPLOADS_PROJECT);
+
 module.exports = {
   PORT: Number(process.env.SESSION_VIEWER_PORT || 7788),
   // Binds loopback only by default (a local service); inside a container, set SESSION_VIEWER_HOST=0.0.0.0 so a published port can reach it.
@@ -26,7 +42,12 @@ module.exports = {
   PROJECTS_DIR: resolveProjectsDirStrict(),
   // viewer.db + flags.db live here. Overridable (RECENSA_DATA_DIR) for container volume placement and hermetic tests;
   // default unchanged (backend/data, the path the Docker volume mounts), so leaving the env unset is a no-op.
-  DATA_DIR: process.env.RECENSA_DATA_DIR || path.join(__dirname, '..', 'data'),
+  DATA_DIR,
+  // Browser uploads live beside the databases because PROJECTS_DIR belongs to Claude Code and is read-only for the app
+  UPLOADS_DIR,
+  UPLOADS_PROJECT,
+  isUploadedFile: (file) => file.startsWith(UPLOADS_DIR + path.sep),
+  MAX_UPLOAD_BYTES: resolveMaxUploadBytes(),
   // public (the frontend build output) stays at the package root, shared by backend/ and frontend/; backend/src -> two levels up
   PUBLIC_DIR: path.join(__dirname, '..', '..', 'public'),
   PAGE_SIZE_MAX: 500,

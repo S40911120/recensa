@@ -2,6 +2,8 @@ export interface SessionSummary {
   id: string;
   kind: 'main' | 'subagent';
   project: string;
+  /** true = added through the browser upload; its id is not a Claude Code session id */
+  is_uploaded: boolean;
   cwd: string | null;
   parent_session: string | null;
   agent_name: string | null;

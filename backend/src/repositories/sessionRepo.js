@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { open } = require('../storage/db');
-const { PROJECTS_DIR } = require('../config');
+const { PROJECTS_DIR, UPLOADS_DIR } = require('../config');
 
 function db() {
   return open();
@@ -225,14 +225,15 @@ function getChain(sessionId) {
  * Containment guard for deleteSession's recursive+force rmSync of the subagents directory.
  * The subagents dir is `<dirname(mainFile)>/<id>`. A pathologically-named indexed row (an id that resolves to `..`, an
  * absolute path, or one embedding a separator) could otherwise make the join climb out and let rmSync recurse+force
- * OUTSIDE the projects root. Resolve the real target and assert it is (a) strictly inside PROJECTS_DIR -- the root
- * itself is NOT an allowed target -- and (b) named exactly `id`; throw otherwise. Returns the safe absolute path.
+ * OUTSIDE the session roots. Resolve the real target and assert it is (a) strictly inside PROJECTS_DIR or UPLOADS_DIR
+ * -- neither root itself is an allowed target -- and (b) named exactly `id`; throw otherwise. Returns the safe absolute path.
  */
 function resolveSubagentDir(mainFile, id) {
-  const root = path.resolve(PROJECTS_DIR);
+  const roots = [path.resolve(PROJECTS_DIR), UPLOADS_DIR];
   const target = path.resolve(path.dirname(mainFile), id);
-  if (target === root || !target.startsWith(root + path.sep) || path.basename(target) !== id) {
-    throw new Error(`refusing recursive delete outside the projects root: ${target}`);
+  const isInsideRoot = roots.some((root) => target.startsWith(root + path.sep));
+  if (roots.includes(target) || !isInsideRoot || path.basename(target) !== id) {
+    throw new Error(`refusing recursive delete outside the projects root and the uploads directory: ${target}`);
   }
   return target;
 }
@@ -259,10 +260,10 @@ function deleteSession(id) {
   const d = db();
   // Enumerate the main + descendant ids precisely (no LIKE: avoids an id containing %/_ wildcards or a prefix collision deleting the wrong session)
   const ids = [id, ...d.prepare('SELECT id FROM sessions WHERE parent_session = ?').all(id).map((r) => r.id)];
-  // Delete the source files (main jsonl + subagents directory); the paths come from the index scan and are always under projects. Files first, then index:
+  // Delete the source files (main jsonl + subagents directory); the paths come from the index scan and are always under projects or uploads. Files first, then index:
   // if the index cleanup fails after the files are gone, the next tick's deletion reconciliation compensates by clearing the index (no ghosts left behind).
   // Guard the recursive+force delete before touching anything: if the indexed row's file/id would resolve outside the
-  // projects root, refuse and delete nothing (fail-safe -- a corrupt/hostile index row must never wipe outside data).
+  // session roots, refuse and delete nothing (fail-safe -- a corrupt/hostile index row must never wipe outside data).
   let subagentDir;
   try {
     subagentDir = resolveSubagentDir(row.file, id);
