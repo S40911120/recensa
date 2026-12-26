@@ -130,15 +130,25 @@ function listJsonlTargets() {
   return targets;
 }
 
-/** Derive a target directly from an absolute path (for watch events, avoiding a full-directory scan) */
+/** Path segments of a .jsonl file under root, or null when it is not one. path.relative returns an absolute
+ *  path across Windows drives -> rejected explicitly, or its segments could be mistaken for a session layout. */
+function jsonlPartsUnder(root, filePath) {
+  const rel = path.relative(root, filePath);
+  if (path.isAbsolute(rel) || rel.startsWith('..') || !rel.endsWith('.jsonl')) return null;
+  return rel.split(path.sep);
+}
+
+/** Derive a target directly from an absolute path (for watch events, avoiding a full-directory scan).
+ *  Covers both sources: Claude (project/session.jsonl, project/session/subagents/agent.jsonl under PROJECTS_DIR)
+ *  and Codex (YYYY/MM/DD/rollout-*.jsonl under CODEX_SESSIONS_DIR). */
 function deriveTarget(filePath) {
-  const rel = path.relative(PROJECTS_DIR, filePath);
-  if (rel.startsWith('..') || !rel.endsWith('.jsonl')) return null;
-  const parts = rel.split(path.sep);
-  if (parts.length === 2) return mainTarget(parts[0], path.join(PROJECTS_DIR, parts[0]), parts[1]);
-  if (parts.length === 4 && parts[2] === 'subagents') {
+  const parts = jsonlPartsUnder(PROJECTS_DIR, filePath);
+  if (parts?.length === 2) return mainTarget(parts[0], path.join(PROJECTS_DIR, parts[0]), parts[1]);
+  if (parts?.length === 4 && parts[2] === 'subagents') {
     return subagentTarget(parts[0], path.dirname(filePath), parts[1], parts[3]);
   }
+  const codexParts = jsonlPartsUnder(CODEX_SESSIONS_DIR, filePath);
+  if (codexParts?.length === 4) return codexTarget(path.dirname(filePath), codexParts[3]);
   return null;
 }
 
@@ -456,12 +466,15 @@ function ingestFile(db, t, stmts) {
   // count. Simplest correct fix at this scale: always re-read Codex files whole instead of reconciling deltas.
   // Upgrade path: only if a single Codex session ever grows large enough for the full re-read to show up in profiling.
   if (isCodex) offset = 0;
-  if (known && st.size === known.offset && st.mtimeMs <= known.mtime) return false;
+  // Unchanged is judged by size, not offset: with a partial line at the tail the offset stays below the size
+  // forever, and comparing against it would re-read a Codex file whole on every tick.
+  if (known && st.size === known.size && st.mtimeMs <= known.mtime) return false;
 
   const agg = newAggregate();
   const aggregator = isCodex ? aggregateLineCodex : aggregateLine;
   const newOffset = readLines(t.file, offset, st.size, (line) => aggregator(agg, t.sessionId, line));
-  if (newOffset === offset && known) {
+  // No new complete line. Codex is always read from 0, so compare against the stored offset instead.
+  if (known && (newOffset === offset || (isCodex && newOffset === known.offset))) {
     stmts.touchFile.run(st.size, st.mtimeMs, t.file);
     return false;
   }
