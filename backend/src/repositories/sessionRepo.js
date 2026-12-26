@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { open } = require('../storage/db');
-const { PROJECTS_DIR } = require('../config');
+const { CODEX_SESSIONS_DIR, PROJECTS_DIR } = require('../config');
 
 function db() {
   return open();
@@ -256,6 +256,18 @@ function resolveSubagentDir(mainFile, id) {
 }
 
 /**
+ * Containment guard for deleteSession's removal of a Codex rollout file.
+ * A corrupt/hostile indexed row must not make the delete reach OUTSIDE the Codex sessions root. Resolve the real
+ * target and assert it is strictly inside CODEX_SESSIONS_DIR and is a .jsonl file; throw otherwise.
+ */
+function assertCodexSessionFile(file) {
+  const target = path.resolve(file);
+  if (!target.startsWith(path.resolve(CODEX_SESSIONS_DIR) + path.sep) || path.extname(target) !== '.jsonl') {
+    throw new Error(`refusing delete outside the Codex sessions root: ${target}`);
+  }
+}
+
+/**
  * Delete a session (the only explicit exception to the read-only rule; irreversible).
  * Three guards: a member of a fork/resume chain is refused, a subagent cannot be deleted on its own, a pinned session is refused.
  * Scope: the main jsonl + the subagents directory + index rows + flags.
@@ -277,18 +289,18 @@ function deleteSession(id) {
   const d = db();
   // Enumerate the main + descendant ids precisely (no LIKE: avoids an id containing %/_ wildcards or a prefix collision deleting the wrong session)
   const ids = [id, ...d.prepare('SELECT id FROM sessions WHERE parent_session = ?').all(id).map((r) => r.id)];
-  // Delete the source files (main jsonl + subagents directory); the paths come from the index scan and are always under projects. Files first, then index:
+  // Delete the source files (main jsonl + subagents directory); the paths come from the index scan and are under the projects
+  // root or the Codex sessions root. Files first, then index:
   // if the index cleanup fails after the files are gone, the next tick's deletion reconciliation compensates by clearing the index (no ghosts left behind).
-  // Guard the recursive+force delete before touching anything: if the indexed row's file/id would resolve outside the
-  // projects root, refuse and delete nothing (fail-safe -- a corrupt/hostile index row must never wipe outside data).
-  // Codex sessions have no subagents/ directory (and live outside PROJECTS_DIR entirely) -> nothing to resolve there.
+  // Guard before touching anything: if the indexed row's file/id would resolve outside its source's root,
+  // refuse and delete nothing (fail-safe -- a corrupt/hostile index row must never wipe outside data).
+  // Codex sessions have no subagents/ directory -> only the file itself is checked against the Codex root.
   let subagentDir = null;
-  if (row.source !== 'codex') {
-    try {
-      subagentDir = resolveSubagentDir(row.file, id);
-    } catch (err) {
-      return { ok: false, code: 400, error: `Refusing to delete this session: ${err.message}` };
-    }
+  try {
+    if (row.source === 'codex') assertCodexSessionFile(row.file);
+    else subagentDir = resolveSubagentDir(row.file, id);
+  } catch (err) {
+    return { ok: false, code: 400, error: `Refusing to delete this session: ${err.message}` };
   }
   fs.rmSync(row.file, { force: true });
   if (subagentDir) fs.rmSync(subagentDir, { recursive: true, force: true });
@@ -321,4 +333,4 @@ function setSettings(updates) {
   }
 }
 
-module.exports = { getSession, getFlags, isSidLike, listSubagents, buildSubagentTree, listSessions, listProjects, searchMessages, upsertFlags, listTags, getChain, resolveSubagentDir, deleteSession, getSettings, setSettings };
+module.exports = { getSession, getFlags, isSidLike, listSubagents, buildSubagentTree, listSessions, listProjects, searchMessages, upsertFlags, listTags, getChain, resolveSubagentDir, assertCodexSessionFile, deleteSession, getSettings, setSettings };
