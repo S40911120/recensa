@@ -5,7 +5,7 @@
 //   2. Discovery (DISCOVER_MS): readdir comparison for added/deleted files (no per-file stat) -> cheap and frequent.
 //   3. Full-scan safety net (FULL_SAFETY_MS, runs rarely + a time gate prevents continuous stacking): a full stat-scan to catch content growth in non-hot background sessions + reconciliation.
 const fs = require('node:fs');
-const { PROJECTS_DIR, WATCH_STABILITY_MS } = require('../config');
+const { CODEX_SESSIONS_DIR, PROJECTS_DIR, WATCH_STABILITY_MS } = require('../config');
 const indexService = require('../services/indexService');
 const log = require('../log').scope('watch');
 
@@ -19,10 +19,9 @@ function resolveMode() {
 const HOT_MS = Number(process.env.RECENSA_TICK_HOT_MS || 700);              // active files, near-instant (single-file incremental, cheap)
 const DISCOVER_MS = Number(process.env.RECENSA_DISCOVER_MS || 6000);        // cheap discovery of new/deleted files (readdir comparison)
 const FULL_SAFETY_MS = Number(process.env.RECENSA_FULL_SCAN_MS || 300_000); // full-scan safety net (5 min; catches growth in non-hot background sessions)
-// Codex's session tree isn't watched by chokidar (a second root, not fs-event-instant here) -> a cheap periodic
-// discover (readdir comparison, no per-file stat) catches new Codex rollout files even in native events mode.
-// notes: this only discovers new/deleted Codex files, not content growth of an already-indexed one (no live-tail
-// for an in-progress Codex session) -> upgrade path is a dedicated chokidar watcher on CODEX_SESSIONS_DIR if that's needed.
+// Events mode only. The Codex root is optional and may appear after startup -> this periodic check attaches its
+// watcher once it exists, and also runs a discover as a fallback for added/deleted files.
+// notes: every change re-reads the whole Codex file (ingestFile) -> upgrade path for very large files is incremental aggregation.
 const CODEX_DISCOVER_MS = Number(process.env.RECENSA_CODEX_DISCOVER_MS || 30_000);
 
 function startTick() {
@@ -45,23 +44,41 @@ function startTick() {
   return { close: () => { clearInterval(hotTimer); clearInterval(discoverTimer); clearInterval(fullTimer); }, mode: 'tick' };
 }
 
-function startEvents() {
-  const chokidar = require('chokidar');
-  const watcher = chokidar.watch(PROJECTS_DIR, {
+function watchRoot(chokidar, root, depth) {
+  const watcher = chokidar.watch(root, {
     ignoreInitial: true,
     ignored: (p, stats) => Boolean(stats?.isFile() && !p.endsWith('.jsonl')),
     awaitWriteFinish: { stabilityThreshold: WATCH_STABILITY_MS, pollInterval: 200 },
-    depth: 4,
+    depth,
   });
   const onFileEvent = (filePath) => indexService.ingestPath(filePath);
   watcher.on('add', onFileEvent);
   watcher.on('change', onFileEvent);
   watcher.on('unlink', (filePath) => indexService.removePath(filePath));
   watcher.on('error', (err) => log.error(`watcher error: ${err.message}`));
+  return watcher;
+}
+
+function startEvents() {
+  const chokidar = require('chokidar');
+  const watcher = watchRoot(chokidar, PROJECTS_DIR, 4);
   log.info(`events mode (native fs-events) — watching ${PROJECTS_DIR}`);
-  const codexDiscoverTimer = setInterval(() => indexService.requestDiscover(), CODEX_DISCOVER_MS);
+  let codexWatcher = null;
+  const ensureCodexWatcher = () => {
+    if (codexWatcher || !fs.existsSync(CODEX_SESSIONS_DIR)) return;
+    codexWatcher = watchRoot(chokidar, CODEX_SESSIONS_DIR, 3);
+    log.info(`watching ${CODEX_SESSIONS_DIR}`);
+  };
+  ensureCodexWatcher();
+  const codexDiscoverTimer = setInterval(() => {
+    ensureCodexWatcher();
+    indexService.requestDiscover();
+  }, CODEX_DISCOVER_MS);
   if (codexDiscoverTimer.unref) codexDiscoverTimer.unref();
-  return { close: () => { watcher.close(); clearInterval(codexDiscoverTimer); }, mode: 'events' };
+  return {
+    close: () => { watcher.close(); codexWatcher?.close(); clearInterval(codexDiscoverTimer); },
+    mode: 'events',
+  };
 }
 
 function startWatcher() {
